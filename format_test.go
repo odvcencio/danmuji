@@ -104,3 +104,10 @@ unit "test" {
 		t.Errorf("format is not idempotent:\nfirst:\n%s\nsecond:\n%s", first, second)
 	}
 }
+
+func TestFormatDanmujiRejectsIncompleteSource(t *testing.T) {
+	source := []byte("package main\n\ngiven \"x\" {\n")
+	if output, err := FormatDanmuji(source); err == nil || output != "" {
+		t.Fatalf("formatted incomplete source: output=%q, err=%v", output, err)
+	}
+}

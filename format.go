@@ -1,29 +1,19 @@
 package danmuji
 
 import (
-	"fmt"
 	"strings"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 )
 
-func getFmtLanguage() (*gotreesitter.Language, error) {
-	return getDanmujiLanguage()
-}
-
 // FormatDanmuji parses a .dmj source file and returns it with canonical indentation.
 // Each nesting level uses one tab. Blank lines between top-level declarations are preserved.
 func FormatDanmuji(source []byte) (string, error) {
-	lang, err := getFmtLanguage()
+	tree, lang, err := parseCheckedSource(source, "")
 	if err != nil {
-		return "", fmt.Errorf("generate language: %w", err)
+		return "", err
 	}
-
-	parser := gotreesitter.NewParser(lang)
-	tree, err := parser.Parse(source)
-	if err != nil {
-		return "", fmt.Errorf("parse: %w", err)
-	}
+	defer tree.Release()
 
 	root := tree.RootNode()
 	f := &dmjFormatter{src: source, lang: lang}

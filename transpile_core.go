@@ -37,6 +37,41 @@ func getDanmujiLanguage() (*gotreesitter.Language, error) {
 	return danmujiLangCached, danmujiLangErr
 }
 
+func parseCheckedSource(source []byte, sourceFile string) (*gotreesitter.Tree, *gotreesitter.Language, error) {
+	lang, err := getDanmujiLanguage()
+	if err != nil {
+		return nil, nil, fmt.Errorf("load danmuji language: %w", err)
+	}
+
+	parser := gotreesitter.NewParser(lang)
+	tree, err := parser.Parse(source)
+	if err != nil {
+		tree.Release()
+		return nil, nil, fmt.Errorf("parse: %w", err)
+	}
+
+	root := tree.RootNode()
+	if root == nil || tree.ParseStoppedEarly() {
+		tree.Release()
+		return nil, nil, fmt.Errorf("parser stopped before reading the complete Danmuji source")
+	}
+	if root.HasErrorOrMissing() {
+		message := FormatParseError(source, root, lang, sourceFile, danmujiExpectationsCached)
+		tree.Release()
+		return nil, nil, fmt.Errorf("%s", message)
+	}
+	// A clean HasError() is not proof the whole file made it into the tree:
+	// some inputs (an unbalanced brace, for example) make the parser
+	// silently resync a few tokens later, dropping everything in between
+	// with no ERROR/MISSING node to show for it. Verify byte coverage
+	// explicitly rather than trusting HasError() alone.
+	if err := CheckTreeCoversSource(source, root, lang, sourceFile); err != nil {
+		tree.Release()
+		return nil, nil, err
+	}
+	return tree, lang, nil
+}
+
 // TranspileOptions controls optional transpiler behavior.
 type TranspileOptions struct {
 	SourceFile string
@@ -45,29 +80,12 @@ type TranspileOptions struct {
 
 // TranspileDanmuji parses a .dmj source file and emits valid Go test code.
 func TranspileDanmuji(source []byte, opts TranspileOptions) (string, error) {
-	lang, err := getDanmujiLanguage()
+	tree, lang, err := parseCheckedSource(source, opts.SourceFile)
 	if err != nil {
-		return "", fmt.Errorf("load danmuji language: %w", err)
-	}
-
-	parser := gotreesitter.NewParser(lang)
-	tree, err := parser.Parse(source)
-	if err != nil {
-		return "", fmt.Errorf("parse: %w", err)
-	}
-
-	root := tree.RootNode()
-	if root.HasError() {
-		return "", fmt.Errorf("%s", FormatParseError(source, root, lang, opts.SourceFile, danmujiExpectationsCached))
-	}
-	// A clean HasError() is not proof the whole file made it into the tree:
-	// some inputs (an unbalanced brace, for example) make the parser
-	// silently resync a few tokens later, dropping everything in between
-	// with no ERROR/MISSING node to show for it. Verify byte coverage
-	// explicitly rather than trusting HasError() alone.
-	if err := CheckTreeCoversSource(source, root, lang, opts.SourceFile); err != nil {
 		return "", err
 	}
+	defer tree.Release()
+	root := tree.RootNode()
 
 	tr := &dmjTranspiler{
 		src:                      source,
